@@ -22,7 +22,7 @@ centrifugo_proxy_url: https://<url-id>.lambda-url.<region>.on.aws/
 # vm_app_dir: /opt/<that project>
 # postgres_admin_role: <the read-only admin role it has>
 
-# The games with a database on the VM (deploy/README.md, "Tenants"). The
+# The tenants, with a database on the VM (deploy/README.md, "Tenants"). The
 # first deploy after adding one needs -e app_generate_secrets=true.
 tenants:
   - key: <game key>                  # its key in the lobby, such as example-game
@@ -41,6 +41,10 @@ tenants:
       frontend:
         origin: https://<game>.<your-domain>
         result_url: https://<game>.<your-domain>/<result path>
+  # A tenant that isn't a game and only needs a database:
+  # - key: <key>
+  #   database: <database>
+  #   role: <role>
 
 # Optional: the Google OAuth client IDs whose ID tokens sign players in
 # (README.md, "Accounts"); the first is the one the games' sign-in buttons

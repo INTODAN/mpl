@@ -77,7 +77,7 @@ class RenderedTemplatesTest(unittest.TestCase):
     def secret(self, name):
         return (self.secrets / name).read_text().strip()
 
-    def test_the_lobby_gets_its_database_centrifugo_and_every_tenant(self):
+    def test_the_lobby_gets_its_database_centrifugo_and_every_game(self):
         values = settings(self.read("vm/lobby.env"))
         self.assertEqual(values["LOBBY_DATABASE_URL"],
                          f"postgres://lobby:{self.secret('postgres_lobby_password')}@vm.example.org:5432/lobby"
@@ -95,15 +95,16 @@ class RenderedTemplatesTest(unittest.TestCase):
         self.assertNotIn("LOBBY_GOOGLE_CLIENT_IDS", values)
         games = json.loads(values["LOBBY_GAMES"])
         self.assertEqual([game["key"] for game in games], ["example-game", "second-game"])
-        self.assertEqual(games, [tenant["lobby_game"] for tenant in sample_tenants()])
+        self.assertEqual(games, [tenant["lobby_game"] for tenant in sample_tenants() if "lobby_game" in tenant])
         self.assertEqual(values["LOBBY_GAME_SECRET_EXAMPLE_GAME"], self.secret("tenants/example-game/game_secret"))
         self.assertEqual(values["LOBBY_GAME_SECRET_SECOND_GAME"], self.secret("tenants/second-game/game_secret"))
+        self.assertNotIn("OTHER_SERVICE", self.read("vm/lobby.env"))
         # LOBBY_GAMES is JSON on one line, with nothing that Terraform's
         # KEY=value reading would split.
         self.assertNotIn("\n", values["LOBBY_GAMES"])
         self.assertNotIn(" ", values["LOBBY_GAMES"].replace("Example Game", "").replace("Second Game", ""))
 
-    def test_each_tenant_gets_its_database_its_secret_and_centrifugos_key(self):
+    def test_each_game_gets_its_database_its_secret_and_centrifugos_key(self):
         values = settings(self.read("tenants/example-game.env"))
         password = self.secret("tenants/example-game/postgres_password")
         self.assertEqual(values["DATABASE_URL"],
@@ -121,11 +122,26 @@ class RenderedTemplatesTest(unittest.TestCase):
         self.assertNotIn(self.secret("postgres_lobby_password"), self.read("tenants/example-game.env"))
         self.assertNotIn(self.secret("lobby_player_token_key"), self.read("tenants/example-game.env"))
 
+    def test_a_tenant_that_isnt_a_game_gets_only_its_database(self):
+        values = settings(self.read("tenants/other-service.env"))
+        password = self.secret("tenants/other-service/postgres_password")
+        self.assertEqual(values, {
+            "DATABASE_URL": f"postgres://other_service:{password}@vm.example.org:5432/other_service?sslmode=require",
+            "DATABASE_HOST": "vm.example.org",
+            "DATABASE_PORT": "5432",
+            "DATABASE_NAME": "other_service",
+            "DATABASE_ROLE": "other_service",
+            "DATABASE_PASSWORD": password,
+        })
+        # Games are trusted with Centrifugo's key; this tenant isn't one.
+        self.assertNotIn(self.secret("centrifugo_api_key"), self.read("tenants/other-service.env"))
+        self.assertFalse((self.secrets / "tenants" / "other-service" / "game_secret").exists())
+
     def test_postgres_admits_each_role_to_its_own_database_over_tls_only(self):
         rules = {tuple(line.split()) for line in self.read("vm/pg_hba.conf").splitlines()
                  if line and not line.startswith("#")}
         expected = {("local", "all", "all", "trust")}
-        for database in ("lobby", "example_game", "second_game"):
+        for database in ("lobby", "example_game", "second_game", "other_service"):
             for role in (database, "example_game_admin"):
                 for address in ("0.0.0.0/0", "::/0"):
                     expected.add(("hostssl", database, role, address, "scram-sha-256"))
@@ -166,7 +182,7 @@ class RenderedTemplatesTest(unittest.TestCase):
 
     def test_the_backup_dumps_every_database_under_its_own_names(self):
         values = settings(self.read("vm/backup.env"))
-        self.assertEqual(values["MPL_BACKUP_DATABASES"], "lobby example_game second_game")
+        self.assertEqual(values["MPL_BACKUP_DATABASES"], "lobby example_game second_game other_service")
         self.assertEqual(values["MPL_BACKUP_APP_DIR"], "/opt/example-game")
         self.assertEqual(values["MPL_BACKUP_BUCKET"], "mpl-backups-123456789012")
         self.assertEqual(json.loads(self.read("computed.json"))["app_backup_settings_dir"], "/etc/mpl-backup")
@@ -175,7 +191,7 @@ class RenderedTemplatesTest(unittest.TestCase):
 
     def test_the_admin_role_reads_every_database_but_never_bearer_hashes(self):
         role = self.read("vm/admin-role.sql")
-        for database in ("lobby", "example_game", "second_game"):
+        for database in ("lobby", "example_game", "second_game", "other_service"):
             self.assertIn(f'GRANT CONNECT ON DATABASE "{database}" TO "example_game_admin";', role)
             grants = self.read(f"admin-grants/{database}.sql")
             self.assertIn("GRANT SELECT (id, player_id, created_at, expires_at) ON public.lobby_sessions", grants)
@@ -201,8 +217,9 @@ class RenderedTemplatesTest(unittest.TestCase):
             "postgres_superuser_password", "postgres_lobby_password", "postgres_admin_password",
             "centrifugo_api_key", "connection_token_hmac_secret", "lobby_proxy_secret", "lobby_player_token_key",
             "postgres-tls/server.key", "postgres-tls/server.crt",
-            "tenants/example-game/postgres_password", "tenants/example-game/game_secret",
-            "tenants/second-game/postgres_password", "tenants/second-game/game_secret",
+            "tenants/example-game/postgres_password", "tenants/second-game/postgres_password",
+            "tenants/other-service/postgres_password",
+            "tenants/example-game/game_secret", "tenants/second-game/game_secret",
         ])
 
 
@@ -236,8 +253,15 @@ class SettingsChecksTest(unittest.TestCase):
         values = settings((self.directory / "out" / "vm" / "lobby.env").read_text())
         self.assertEqual(values["LOBBY_GOOGLE_CLIENT_IDS"], "1-a.apps.googleusercontent.com,2-b.apps.googleusercontent.com")
 
-    def test_needs_a_tenant(self):
-        self.refused({"tenants": []}, "at least one tenant")
+    def test_needs_a_game(self):
+        self.refused({"tenants": []}, "at least one tenant with a lobby_game")
+        service = {"key": "other-service", "database": "other_service", "role": "other_service"}
+        self.refused({"tenants": [service]}, "at least one tenant with a lobby_game")
+
+    def test_refuses_a_game_that_lost_its_lobby_game(self):
+        tenants = copy.deepcopy(self.tenants)
+        del tenants[0]["lobby_game"]
+        self.refused({"tenants": tenants}, "Tenant example-game: a game needs origins")
 
     def test_needs_the_proxy_target(self):
         self.refused({"centrifugo_proxy_url": "http://insecure.example.org"}, "centrifugo_proxy_url")
