@@ -1,7 +1,7 @@
 ---
 # The settings deploy/test_vm_templates.py renders the templates with: a VM
-# taken over from a game that ran it, with that game and a second one as
-# tenants.
+# taken over from a game that ran it, with that game, a second one and a
+# service that only needs a database as tenants.
 deploy_domain: example.org
 lobby_url: https://lobby.example.org/
 centrifugo_proxy_url: https://game-backend.lambda-url.eu-central-1.on.aws/
@@ -31,3 +31,6 @@ tenants:
       name: Second Game
       hooks_url: https://second.example.org/hooks
       secret_env: LOBBY_GAME_SECRET_SECOND_GAME
+  - key: other-service
+    database: other_service
+    role: other_service

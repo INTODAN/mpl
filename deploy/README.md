@@ -1,6 +1,6 @@
 # Deploying the lobby
 
-The lobby runs on its own name, `https://lobby.<domain>`, and shares a VM with its **tenants**, the games whose database lives there:
+The lobby runs on its own name, `https://lobby.<domain>`, and shares a VM with its **tenants**, the games (and any other service) whose database lives there:
 
 ```text
 players, games ──https──▶ CloudFront (lobby.<domain>, ACM certificate)
@@ -22,7 +22,7 @@ games ──────────▶  their own database on the VM, and Centr
 
 Nothing deploys on its own. Merging a pull request deploys nothing; every deploy is started by hand.
 
-The deployment is game-neutral like the rest of the repository: a game appears only in the tenants' settings, which live in the deploy bucket. This README names [Island Battles](https://github.com/INTODAN/island-battles-go), the first tenant, only as an example.
+The deployment is game-neutral like the rest of the repository: a game or another service appears only in the tenants' settings, which live in the deploy bucket. This README names [Island Battles](https://github.com/INTODAN/island-battles-go), the first tenant, only as an example.
 
 ## Contents
 
@@ -49,7 +49,7 @@ A private, versioned S3 bucket in the account, which this deployment may share w
 | `mpl/files/…` | `deploy/local/`, synced by `scripts/aws.sh` and `scripts/vm.sh` before and after each run: `aws.tfvars`, `vm.yml`, `secrets/`, `lobby.env`, `smoke-session.json`. |
 | `mpl/plans/<run ID>/` | A plan the Deploy workflow saved. The apply deletes it; a later plan run deletes those older than 3 days. |
 | `mpl/vm-owner` | The VM owner marker: `mpl` and a newline. The VM deploy writes it before it changes anything on the VM, if it is missing or says something else; the game's own VM deploy refuses to run while it is there. Never removed here. |
-| `mpl/tenants/<key>/tenant.env` | What each tenant needs from the lobby and the VM ([Tenants](#tenants)). The VM deploy writes it; the game's own deploy reads it. |
+| `mpl/tenants/<key>/tenant.env` | What each tenant needs from the lobby and the VM ([Tenants](#tenants)). The VM deploy writes it; the tenant's own deploy reads it. |
 
 `scripts/deploy-files.sh status|pull|push` syncs `deploy/local/` by hand; a file changed on both sides since the last sync is a conflict, which `--force` settles. The build, plans, dumps and the tenants' files stay on the machine, outside the sync.
 
@@ -209,21 +209,22 @@ The account's GitHub OIDC provider stays in the game's configuration, which crea
 
 ## Tenants
 
-A tenant is a game with a database on the VM. Each entry of `tenants` in `vm.yml` gives:
+A tenant has a database on the VM. Most tenants are games; one that isn't a game has only the first two rows below, and gets only a database. Each entry of `tenants` in `vm.yml` gives:
 
 | Field | What |
 |---|---|
-| `key` | The game's key in the lobby: lowercase letters, digits and hyphens. It names the tenant's secrets and its folder in the bucket. |
+| `key` | Its name, and a game's key in the lobby: lowercase letters, digits and hyphens. It names the tenant's secrets and its folder in the bucket. |
 | `database`, `role` | Its database and the role that owns it. An existing database and role are kept as they are; a role that can't log in with its password gets it. |
-| `origins` | Its sites, as `https://host`: the lobby's player API answers them with CORS (`LOBBY_ALLOWED_ORIGINS`), and Centrifugo accepts their WebSockets. |
+| `origins` | A game's sites, as `https://host`: the lobby's player API answers them with CORS (`LOBBY_ALLOWED_ORIGINS`), and Centrifugo accepts their WebSockets. |
 | `websocket_origins` | Further origins for Centrifugo only, such as an app's web view. Optional. |
-| `lobby_game` | Its `LOBBY_GAMES` entry ([README](../README.md#binding-a-game-over-http)), with the same `key` and with `secret_env` `LOBBY_GAME_SECRET_<KEY>`, the key in upper case with `_` for `-`. |
+| `lobby_game` | A game's `LOBBY_GAMES` entry ([README](../README.md#binding-a-game-over-http)), with the same `key` and with `secret_env` `LOBBY_GAME_SECRET_<KEY>`, the key in upper case with `_` for `-`. |
 
-The VM deploy checks each entry before it changes anything, creates the database and role, generates the tenant's secrets (with `-e app_generate_secrets=true` the first time), lists the game in the lobby's `LOBBY_GAMES` and `LOBBY_ALLOWED_ORIGINS`, admits the role in `pg_hba.conf`, lets the admin role read the database, and includes it in the daily backup. It writes `deploy/local/tenants/<key>/tenant.env` and publishes it as `mpl/tenants/<key>/tenant.env`:
+The VM deploy checks each entry before it changes anything, creates the database and role, generates the tenant's secrets (with `-e app_generate_secrets=true` the first time), admits the role in `pg_hba.conf`, lets the admin role read the database, and includes it in the daily backup. It lists a game in the lobby's `LOBBY_GAMES` and `LOBBY_ALLOWED_ORIGINS`. An entry with `origins`, `websocket_origins` or `lobby_game` is a game and needs both `origins` and `lobby_game`, so a game can't drop out of the lobby by a forgotten field; at least one tenant is a game. It writes `deploy/local/tenants/<key>/tenant.env` and publishes it as `mpl/tenants/<key>/tenant.env`:
 
 ```sh
 DATABASE_URL=postgres://<role>:<password>@vm.<domain>:5432/<database>?sslmode=require
 DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_ROLE, DATABASE_PASSWORD
+# and only for a game:
 LOBBY_URL=https://lobby.<domain>
 LOBBY_GAME_KEY=<key>
 LOBBY_GAME_SECRET=<the shared secret of the lobby's hooks and the game API>
@@ -232,7 +233,7 @@ CENTRIFUGO_API_KEY=<Centrifugo's API key: games publish with it>
 CENTRIFUGO_PUBLIC_URL=wss://vm.<domain>/connection/websocket
 ```
 
-The game's deploy reads it from the bucket, with read access to `mpl/tenants/<key>/`. The tenant migrates its own database; the lobby's deploys never touch it. Adding a tenant: add the entry, run the `vm` target from a person's machine with `scripts/vm.sh deploy "$(scripts/aws.sh output static_ip)" -e app_generate_secrets=true` (only the new tenant's secrets are generated; the others stay), then deploy the lobby, which picks up the new `LOBBY_GAMES`. The tenants' connections count against Postgres's ([Postgres connections](#postgres-connections)).
+The tenant's deploy reads it from the bucket, with read access to `mpl/tenants/<key>/`. The tenant migrates its own database; the lobby's deploys never touch it. Adding a tenant: add the entry, run the `vm` target from a person's machine with `scripts/vm.sh deploy "$(scripts/aws.sh output static_ip)" -e app_generate_secrets=true` (only the new tenant's secrets are generated; the others stay), then, for a game, deploy the lobby, which picks up the new `LOBBY_GAMES`. The tenants' connections count against Postgres's ([Postgres connections](#postgres-connections)).
 
 ## DNS records
 
@@ -296,13 +297,13 @@ The VM deploy generates each secret once, on the machine that deploys, into `dep
 | `postgres_superuser_password` | Postgres's `postgres` user, which only connects inside the container. |
 | `postgres_lobby_password` | The lobby's role. |
 | `postgres_admin_password` | The read-only admin role, for the admin MCP server. |
-| `centrifugo_api_key` | Centrifugo's HTTP API: the lobby and the tenants publish with it. |
+| `centrifugo_api_key` | Centrifugo's HTTP API: the lobby and the games publish with it. |
 | `connection_token_hmac_secret` | Signs Centrifugo's connection tokens. |
 | `lobby_proxy_secret` | The header of Centrifugo's proxy calls. |
 | `lobby_player_token_key` | The Ed25519 seed that signs player tokens. |
 | `postgres-tls/` | Postgres's self-signed certificate for `vm.<domain>`. |
 | `tenants/<key>/postgres_password` | A tenant's role. |
-| `tenants/<key>/game_secret` | The shared secret of the lobby's hooks and a tenant's game API calls. |
+| `tenants/<key>/game_secret` | The shared secret of the lobby's hooks and a game's game API calls. |
 
 ## Rotating the player token key
 
@@ -331,7 +332,7 @@ terraform fmt -check -recursive && terraform init -backend=false && terraform va
 
 - [`test_check_deploy_plan.py`](test_check_deploy_plan.py): the plan checker on plans shaped like `terraform show -json`'s, the takeover's imports among them.
 - [`test_deploy_files.py`](test_deploy_files.py): the bucket sync, the `mpl/` prefix, publishing the tenants' settings and expiring old plans.
-- [`test_vm_templates.py`](test_vm_templates.py): the VM's settings checks and every template, rendered by Ansible itself ([`ansible/tests/render.yml`](ansible/tests/render.yml)) with a VM taken over and two tenants.
+- [`test_vm_templates.py`](test_vm_templates.py): the VM's settings checks and every template, rendered by Ansible itself ([`ansible/tests/render.yml`](ansible/tests/render.yml)) with a VM taken over, two games and a tenant that isn't one.
 - [`test_database_backup.py`](test_database_backup.py): the backup script, with fake commands and AWS clients.
 - [`test_github_apply_role.py`](test_github_apply_role.py): the apply role's policies.
 - [`terraform/tests/`](terraform/tests/): the configuration's logic with mocked providers: the Lambda's settings, CloudFront, the VM taken over or new, the backups' policy and the deploy role.

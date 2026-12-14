@@ -12,9 +12,9 @@ this repository took over, so everything of this repository's lies under
   settings, the generated secrets, the Lambda's settings and the smoke
   test's guest credential. The build, plans, dumps and the tenants' settings
   stay on the machine.
-- `mpl/tenants/<key>/`: what each tenant, a game with a database on the VM,
-  needs from the lobby: deploy/local/tenants/<key>/, which the VM deploy
-  writes and `publish-tenants` uploads. The game's own deploy reads it there.
+- `mpl/tenants/<key>/`: what each tenant, such as a game with a database
+  on the VM, needs: deploy/local/tenants/<key>/, which the VM deploy writes
+  and `publish-tenants` uploads. The tenant's own deploy reads it there.
 - `mpl/vm-owner`: the VM owner marker, which `claim-vm` writes (`mpl` and a
   newline) when the VM deploy starts. The game's own VM deploy checks it and
   refuses to run while it is there. Never removed here.

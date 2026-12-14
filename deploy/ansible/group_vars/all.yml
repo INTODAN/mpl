@@ -42,10 +42,12 @@ lobby_app_role: lobby
 # VM, but not lobby_sessions.bearer_hash.
 postgres_admin_role: lobby_admin
 
-# The games whose database lives on the VM and who publish to its Centrifugo:
-# the tenants. Each one gets its database, the role that owns it, a generated
-# password and a shared secret for the lobby's hooks, and its settings in
-# deploy/local/tenants/<key>/tenant.env (deploy/README.md, "Tenants"):
+# Whose database lives on the VM: the tenants. Each one gets its database, the
+# role that owns it, a generated password, and its settings in
+# deploy/local/tenants/<key>/tenant.env (deploy/README.md, "Tenants"). Most are
+# games, which also get a shared secret for the lobby's hooks and publish to
+# Centrifugo. A tenant that only needs a database has no origins,
+# websocket_origins or lobby_game:
 #
 #   tenants:
 #     - key: example-game          # the game's key in the lobby
@@ -97,6 +99,6 @@ lobby_player_token_previous_keys: []
 lobby_player_token_keys: >-
   {{ ([lobby_player_token_key_id ~ ':' ~ lobby_player_token_key] + lobby_player_token_previous_keys) | join(',') }}
 # Each tenant's secrets are in deploy/local/secrets/tenants/<key>/: the
-# password of its database's role, postgres_password, and the shared secret
-# that the lobby signs its hook calls with and the game its game API calls,
-# game_secret. The tasks look them up there (roles/app/vars/main.yml).
+# password of its database's role, postgres_password, and for a game the shared
+# secret that the lobby signs its hook calls with and the game its game API
+# calls, game_secret. The tasks look them up there (roles/app/vars/main.yml).
